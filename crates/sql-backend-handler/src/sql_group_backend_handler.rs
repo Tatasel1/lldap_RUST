@@ -251,6 +251,21 @@ impl GroupBackendHandler for SqlBackendHandler {
         let res = model::Group::delete_by_id(group_id)
             .exec(&self.sql_pool)
             .await?;
+
+        // Implementation of checking for and not giving permission to deletel groups lldap_admin, lldap_readonly, lldap_everyone
+        let group_details =self.get_group_details(group_id).await?;
+        let group_name=group_details.display_name.as_str();
+        
+        match group_name {
+            "group_admin" |
+            "lldap_password_manager" |
+            "lldap_strict_readonly" | 
+            "lldap_everyone" => {
+                return Err(DomainError::AuthenticationError(format!("Selected group cannot be deleted!")));
+            }
+            _ => {}
+        }
+
         if res.rows_affected == 0 {
             return Err(DomainError::EntityNotFound(format!(
                 "No such group: '{group_id:?}'"

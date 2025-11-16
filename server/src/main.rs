@@ -32,7 +32,7 @@ use lldap_sql_backend_handler::{
     SqlBackendHandler, register_password,
     sql_tables::{self, get_private_key_info, set_private_key_info},
 };
-use sea_orm::{Database, DatabaseConnection};
+use sea_orm::{Database, DatabaseConnection, sea_query::backend};
 use std::time::Duration;
 use tracing::{Instrument, Level, debug, error, info, instrument, span, warn};
 
@@ -156,6 +156,48 @@ async fn set_up_server(config: Configuration) -> Result<(ServerBuilder, Database
     ensure_group_exists(&backend_handler, "lldap_admin").await?;
     ensure_group_exists(&backend_handler, "lldap_password_manager").await?;
     ensure_group_exists(&backend_handler, "lldap_strict_readonly").await?;
+
+    // Checks upon starting the server if a group "lldap_everyone"  exists
+    ensure_group_exists(&backend_handler, "lldap_everyone").await?;
+
+
+    // Retreive the id of default group "lldap_everyone"
+    let group_list = backend_handler.list_groups(
+        Some(GroupRequestFilter::DisplayName("lldap_everyone".into())),
+    ).await?;
+    let everyone_group = group_list.first().unwrap();
+    let everyone_group_id=everyone_group.id;
+
+    // Logic for adding a new user to default group
+    let all_users=backend_handler.list_users(None,false).await?;
+    let mut all_user_ids = std::collections::HashSet::<lldap_domain::types::UserId>::new();
+
+    for user_and_groups in all_users {
+        let id_user = user_and_groups.user.user_id;
+
+        all_user_ids.insert(id_user);
+
+    }
+
+    let members_registered = backend_handler.list_users(
+        Some(UserRequestFilter::MemberOf("lldap_everyone".into())),
+        false,
+    ).await?;
+
+    let mut member_ids = std::collections::HashSet::<lldap_domain::types::UserId>::new();
+
+    for user_and_grous in members_registered {
+        let id_user = user_and_grous.user.user_id;
+
+        member_ids.insert(id_user);
+    }
+
+    info!("Adding new users to default group");
+    for user_ids in all_user_ids.difference(&member_ids) {
+        backend_handler.add_user_to_group(user_ids,everyone_group_id).await?;
+    }
+
+
     let admin_present = if let Ok(admins) = backend_handler
         .list_users(
             Some(UserRequestFilter::MemberOf("lldap_admin".into())),

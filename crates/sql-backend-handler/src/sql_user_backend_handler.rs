@@ -352,6 +352,8 @@ impl UserBackendHandler for SqlBackendHandler {
         self.sql_pool
             .transaction::<_, (), DomainError>(|transaction| {
                 Box::pin(async move {
+                    
+
                     let schema = Self::get_schema_with_transaction(transaction).await?;
                     for attribute in request.attributes {
                         if schema
@@ -378,6 +380,21 @@ impl UserBackendHandler for SqlBackendHandler {
                             .exec(transaction)
                             .await?;
                     }
+
+                    let group = model::Group::find()
+                    .filter(GroupColumn::LowercaseDisplayName.eq("lldap_everyone"))
+                    .one(transaction)
+                    .await?
+                    .ok_or_else(|| DomainError::InternalError("Group lldap_everyone could not be found".to_string()))?;
+
+                    let everyone_group_id=group.group_id;
+
+                    let new_membership = model::memberships::ActiveModel {
+                        user_id: ActiveValue::Set(request.user_id.clone()),
+                        group_id: ActiveValue::Set(everyone_group_id),
+                    };
+                    new_membership.insert(transaction).await?;
+
                     Ok(())
                 })
             })
